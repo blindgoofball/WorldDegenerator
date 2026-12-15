@@ -28,12 +28,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * /degenerate <filter> [<filter> ...]
  *
  * Filters can be chained in any order and are ANDed together:
- *   area <minChunkX> <minChunkZ> <maxChunkX> <maxChunkZ>
- *   area_blocks <minX> <minZ> <maxX> <maxZ>      (block coordinates, supports ~)
+ *   chunks <minChunkX> <minChunkZ> <maxChunkX> <maxChunkZ>
+ *   area   <minX> <minZ> <maxX> <maxZ>      (block coordinates, supports ~)
  *   inhabited <maxTicks>                          (InhabitedTime <= maxTicks)
  *   in <dimension>                                (e.g. minecraft:the_nether; default: where the command runs)
  *
- * At least one area/area_blocks filter is required to bound the search.
+ * At least one chunks/area filter is required to bound the search.
  * Running a filter chain is a dry run: it reports the matches and the space that would be freed.
  * /degenerate confirm then deletes them (within CONFIRM_WINDOW_MS, same command source).
  */
@@ -59,7 +59,7 @@ public final class DegenerateCommand {
 
 		// Each filter ends by redirecting back to root, so filters can be chained in any order.
 		// A command is runnable after any filter; run() rejects chains without an area.
-		root.addChild(Commands.literal("area")
+		root.addChild(Commands.literal("chunks")
 			.then(Commands.argument("minX", IntegerArgument.integer())
 			.then(Commands.argument("minZ", IntegerArgument.integer())
 			.then(Commands.argument("maxX", IntegerArgument.integer())
@@ -67,7 +67,7 @@ public final class DegenerateCommand {
 				.executes(DegenerateCommand::run).redirect(root)))))
 			.build());
 
-		root.addChild(Commands.literal("area_blocks")
+		root.addChild(Commands.literal("area")
 			.then(Commands.argument("min", ColumnPosArgument.columnPos())
 			.then(Commands.argument("max", ColumnPosArgument.columnPos())
 				.executes(DegenerateCommand::run).redirect(root)))
@@ -94,10 +94,10 @@ public final class DegenerateCommand {
 			for (var parsed : c.getNodes()) {
 				CommandNode<CommandSourceStack> node = parsed.getNode();
 				switch (node.getName()) {
-					case "area" -> filters.add(new ChunkFilter.Area(
+					case "chunks" -> filters.add(new ChunkFilter.Area(
 						c.getArgument("minX", Integer.class), c.getArgument("minZ", Integer.class),
 						c.getArgument("maxX", Integer.class), c.getArgument("maxZ", Integer.class)));
-					case "area_blocks" -> {
+					case "area" -> {
 						ColumnPos a = ColumnPosArgument.getColumnPos(c, "min");
 						ColumnPos b = ColumnPosArgument.getColumnPos(c, "max");
 						filters.add(ChunkFilter.Area.ofBlocks(a.x(), a.z(), b.x(), b.z()));
@@ -140,7 +140,7 @@ public final class DegenerateCommand {
 		}
 
 		if (filters.stream().noneMatch(f -> f instanceof ChunkFilter.Area)) {
-			source.sendFailure(Component.literal("Add an area or area_blocks filter to bound the search."));
+			source.sendFailure(Component.literal("Add a chunks or area filter to bound the search."));
 			return 0;
 		}
 		Selection sel = Selection.of(filters).orElse(null);
