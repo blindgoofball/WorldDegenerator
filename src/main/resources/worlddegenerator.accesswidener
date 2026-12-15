@@ -1,0 +1,11 @@
+accessWidener v2 official
+
+# Needed to delete entity / POI data for a chunk and purge the POI in-memory cache.
+accessible field net/minecraft/world/level/entity/PersistentEntitySectionManager permanentStorage Lnet/minecraft/world/level/entity/EntityPersistentStorage;
+accessible field net/minecraft/world/level/chunk/storage/EntityStorage simpleRegionStorage Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;
+accessible field net/minecraft/world/level/chunk/storage/SectionStorage simpleRegionStorage Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;
+accessible field net/minecraft/world/level/chunk/storage/SectionStorage storage Lit/unimi/dsi/fastutil/longs/Long2ObjectMap;
+accessible field net/minecraft/world/level/chunk/storage/SectionStorage loadedChunks Lit/unimi/dsi/fastutil/longs/LongSet;
+accessible field net/minecraft/world/level/chunk/storage/SectionStorage dirtyChunks Lit/unimi/dsi/fastutil/longs/LongLinkedOpenHashSet;
+accessible method net/minecraft/server/level/ChunkMap getPoiManager ()Lnet/minecraft/world/entity/ai/village/poi/PoiManager;
+accessible field net/minecraft/world/entity/ai/village/poi/PoiManager loadedChunks Lit/unimi/dsi/fastutil/longs/LongSet;

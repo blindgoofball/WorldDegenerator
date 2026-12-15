@@ -7,6 +7,7 @@
 	"authors": ["Nibble Nerds"],
 	"license": "GPL-3.0-only",
 	"environment": "server",
+	"accessWidener": "worlddegenerator.accesswidener",
 	"entrypoints": {
 		"main": ["com.worlddegenerator.WorldDegenerator"]
 	},
