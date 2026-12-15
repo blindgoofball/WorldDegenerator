@@ -29,6 +29,9 @@ public sealed interface ChunkFilter {
 	/** Matches chunks last saved at least {@code seconds} ago. */
 	record OlderThan(long seconds) implements ChunkFilter {}
 
+	/** Selects only chunks entirely outside the world border, plus {@code margin} blocks of slack. */
+	record OutsideBorder(int margin) implements ChunkFilter {}
+
 	/** Chunks inside this rectangle are never selected, even if every other filter matches. */
 	record Exclude(Area area) implements ChunkFilter {}
 

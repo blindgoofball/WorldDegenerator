@@ -19,6 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.permissions.PermissionCheck;
 import net.minecraft.server.permissions.Permissions;
 import net.minecraft.util.Util;
+import net.minecraft.world.level.border.WorldBorder;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   inhabited <maxTicks>                          (InhabitedTime <= maxTicks)
  *   in <dimension>                                (e.g. minecraft:the_nether; default: where the command runs)
  *   older_than <age>                              (last saved at least this long ago, e.g. 30d, 24h, 3d5h)
+ *   outside_border <margin>                       (only chunks fully outside the world border plus margin blocks)
  *   exclude chunks|area <...>                     (never select chunks in this rectangle; repeatable)
  *
  * At least one chunks/area filter is required to bound the search.
@@ -71,6 +73,11 @@ public final class DegenerateCommand {
 			.then(areaNode(root))
 			.build());
 
+		root.addChild(Commands.literal("outside_border")
+			.then(Commands.argument("margin", IntegerArgument.integer(0))
+				.executes(DegenerateCommand::run).redirect(root))
+			.build());
+
 		root.addChild(Commands.literal("older_than")
 			.then(Commands.argument("age", StringArgument.word())
 				.executes(DegenerateCommand::run).redirect(root))
@@ -103,6 +110,22 @@ public final class DegenerateCommand {
 				.executes(DegenerateCommand::run).redirect(root)));
 	}
 
+	/**
+	 * Chunks that touch the world border, grown by {@code margin} blocks. Uses the larger of the current and
+	 * target border size so a border that is currently growing or shrinking never exposes chunks that are about
+	 * to be inside it.
+	 */
+	private static ChunkFilter.Area borderArea(ServerLevel level, int margin) {
+		WorldBorder border = level.getWorldBorder();
+		double half = Math.max(border.getSize(), border.getLerpTarget()) / 2.0;
+		int minX = (int) Math.floor(border.getCenterX() - half) - margin;
+		int minZ = (int) Math.floor(border.getCenterZ() - half) - margin;
+		// The max edge is exclusive: a border ending at 3000.0 contains blocks up to 2999.
+		int maxX = (int) Math.ceil(border.getCenterX() + half) - 1 + margin;
+		int maxZ = (int) Math.ceil(border.getCenterZ() + half) - 1 + margin;
+		return ChunkFilter.Area.ofBlocks(minX, minZ, maxX, maxZ);
+	}
+
 	/** Walks the redirect chain, collecting one filter per chained literal. */
 	private static List<ChunkFilter> parseFilters(CommandContext<CommandSourceStack> ctx) {
 		List<ChunkFilter> filters = new ArrayList<>();
@@ -115,6 +138,7 @@ public final class DegenerateCommand {
 				CommandNode<CommandSourceStack> node = parsed.getNode();
 				switch (node.getName()) {
 					case "exclude" -> excluding = true;
+					case "outside_border" -> filters.add(new ChunkFilter.OutsideBorder(c.getArgument("margin", Integer.class)));
 					case "older_than" -> filters.add(new ChunkFilter.OlderThan(Durations.parseSeconds(StringArgument.getString(c, "age"))));
 					case "chunks" -> {
 						var area = new ChunkFilter.Area(
@@ -171,7 +195,19 @@ public final class DegenerateCommand {
 			source.sendFailure(Component.literal("Add a chunks or area filter to bound the search."));
 			return 0;
 		}
-		Selection sel = Selection.of(filters).orElse(null);
+		List<ServerLevel> levels = filters.stream().filter(f -> f instanceof ChunkFilter.In).map(f -> ((ChunkFilter.In) f).level()).distinct().toList();
+		if (levels.size() > 1) {
+			source.sendFailure(Component.literal("Only one dimension can be given with \"in\"."));
+			return 0;
+		}
+		ServerLevel level = levels.isEmpty() ? source.getLevel() : levels.get(0);
+
+		// outside_border keeps everything the border (plus margin) touches, i.e. it is an exclusion of that rectangle.
+		List<ChunkFilter> resolved = new ArrayList<>();
+		for (ChunkFilter f : filters) {
+			resolved.add(f instanceof ChunkFilter.OutsideBorder b ? new ChunkFilter.Exclude(borderArea(level, b.margin())) : f);
+		}
+		Selection sel = Selection.of(resolved).orElse(null);
 		if (sel == null) {
 			source.sendFailure(Component.literal("The chained areas do not overlap; nothing to do."));
 			return 0;
@@ -181,12 +217,6 @@ public final class DegenerateCommand {
 			return 0;
 		}
 
-		List<ServerLevel> levels = filters.stream().filter(f -> f instanceof ChunkFilter.In).map(f -> ((ChunkFilter.In) f).level()).distinct().toList();
-		if (levels.size() > 1) {
-			source.sendFailure(Component.literal("Only one dimension can be given with \"in\"."));
-			return 0;
-		}
-		ServerLevel level = levels.isEmpty() ? source.getLevel() : levels.get(0);
 		source.sendSuccess(() -> Component.literal("Scanning " + sel.chunkCount() + " chunks in " + level.dimension().identifier() + "..."), false);
 
 		// Read chunk data off the server thread; report back on it when finished.
