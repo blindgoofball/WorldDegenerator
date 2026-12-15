@@ -152,8 +152,8 @@ public final class DegenerateCommand {
 					return;
 				}
 				PENDING.put(source.getTextName(), new Pending(level, sel, System.currentTimeMillis()));
-				source.sendSuccess(() -> Component.literal(deletable + " chunks would be deleted, freeing about " + size(freed)
-					+ " of region data (chunks + entities + POI). " + loaded + " matching chunks are currently loaded and would be skipped; "
+				source.sendSuccess(() -> Component.literal(deletable + " chunks would be deleted, freeing at least " + size(freed)
+					+ " on disk (chunks + entities + POI). " + loaded + " matching chunks are currently loaded and would be skipped; "
 					+ result.kept() + " kept, " + result.notGenerated() + " never generated.\n"
 					+ "Back up the world first. Run /degenerate confirm within " + CONFIRM_WINDOW_MS / 1000 + "s to delete."), false);
 			}));
@@ -187,10 +187,16 @@ public final class DegenerateCommand {
 						source.sendFailure(Component.literal("Some deletions failed; see the server log."));
 						return;
 					}
-					WorldDegenerator.LOGGER.info("{} deleted {} chunks in {}", source.getTextName(), r.deleted(), level.dimension().identifier());
-					source.sendSuccess(() -> Component.literal("Deleted " + r.deleted() + " chunks (~" + size(r.bytesFreed())
-						+ " of region data freed; region files keep their size on disk and reuse the space). "
-						+ r.skippedLoaded() + " skipped because they are loaded. Deleted chunks regenerate when next loaded."), true);
+					source.sendSuccess(() -> Component.literal("Deleted " + r.deleted() + " chunks; compacting " + r.regions().size() + " region(s) to free disk space..."), false);
+					ChunkOps.compact(level, r.regions()).whenComplete((reclaimed, ct) -> source.getServer().execute(() -> {
+						if (ct != null) {
+							WorldDegenerator.LOGGER.error("degenerate compaction failed", ct);
+							source.sendFailure(Component.literal("Chunks were deleted but compaction failed; see the server log."));
+							return;
+						}
+						WorldDegenerator.LOGGER.info("{} deleted {} chunks in {}, reclaimed {} on disk", source.getTextName(), r.deleted(), level.dimension().identifier(), size(reclaimed));
+						source.sendSuccess(() -> Component.literal("Freed " + size(reclaimed) + " of disk space. " + r.skippedLoaded() + " chunks skipped because they are loaded. Deleted chunks regenerate when next loaded."), true);
+					}));
 				}));
 			}));
 		return 1;

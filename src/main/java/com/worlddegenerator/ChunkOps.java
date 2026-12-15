@@ -1,6 +1,8 @@
 package com.worlddegenerator;
 
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
@@ -28,7 +30,7 @@ final class ChunkOps {
 	/** matches: chunks passing every filter; bytes are region data of chunk + entities + poi. */
 	record ScanResult(List<Match> matches, int kept, int notGenerated) {}
 
-	record DeleteResult(int deleted, int skippedLoaded, long bytesFreed) {}
+	record DeleteResult(int deleted, int skippedLoaded, long bytesFreed, LongSet regions) {}
 
 	private static Path dimensionDir(ServerLevel level) {
 		return DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT));
@@ -95,6 +97,7 @@ final class ChunkOps {
 		List<CompletableFuture<Void>> writes = new ArrayList<>();
 		int deleted = 0, skipped = 0;
 		long freed = 0;
+		LongSet regions = new LongOpenHashSet();
 		for (Match m : matches) {
 			ChunkPos pos = m.pos();
 			if (map.getUpdatingChunkIfPresent(pos.pack()) != null) {
@@ -115,12 +118,32 @@ final class ChunkOps {
 			writes.add(map.write(pos, IOWorker.STORE_EMPTY));
 			writes.add(entityStore.write(pos, IOWorker.STORE_EMPTY));
 			writes.add(poiStore.write(pos, IOWorker.STORE_EMPTY));
+			regions.add(ChunkPos.pack(pos.getRegionX(), pos.getRegionZ()));
 			deleted++;
 			freed += m.bytes();
 		}
 		CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new)).whenComplete((v, t) -> {
 			if (t != null) done.completeExceptionally(t); else done.complete(null);
 		});
-		return new DeleteResult(deleted, skipped, freed);
+		return new DeleteResult(deleted, skipped, freed, regions);
+	}
+
+	/**
+	 * Compacts the region files touched by a deletion in the chunk, entity and POI storages.
+	 * Completes with the total bytes reclaimed on disk.
+	 */
+	static CompletableFuture<Long> compact(ServerLevel level, LongSet regions) {
+		ChunkMap map = level.getChunkSource().chunkMap;
+		SimpleRegionStorage entityStore = ((EntityStorage) level.getEntityManager().permanentStorage).simpleRegionStorage;
+		SimpleRegionStorage poiStore = ((SectionStorage<?, ?>) map.getPoiManager()).simpleRegionStorage;
+
+		List<CompletableFuture<Long>> tasks = new ArrayList<>();
+		for (long key : regions) {
+			for (SimpleRegionStorage storage : List.of(map, entityStore, poiStore)) {
+				tasks.add(RegionCompactor.compact(storage, ChunkPos.getX(key), ChunkPos.getZ(key)));
+			}
+		}
+		return CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new))
+			.thenApply(v -> tasks.stream().mapToLong(CompletableFuture::join).sum());
 	}
 }

@@ -9,3 +9,11 @@ accessible field net/minecraft/world/level/chunk/storage/SectionStorage loadedCh
 accessible field net/minecraft/world/level/chunk/storage/SectionStorage dirtyChunks Lit/unimi/dsi/fastutil/longs/LongLinkedOpenHashSet;
 accessible method net/minecraft/server/level/ChunkMap getPoiManager ()Lnet/minecraft/world/entity/ai/village/poi/PoiManager;
 accessible field net/minecraft/world/entity/ai/village/poi/PoiManager loadedChunks Lit/unimi/dsi/fastutil/longs/LongSet;
+
+# Needed to compact region files on the storage's own IO thread.
+accessible field net/minecraft/world/level/chunk/storage/SimpleRegionStorage worker Lnet/minecraft/world/level/chunk/storage/IOWorker;
+accessible field net/minecraft/world/level/chunk/storage/IOWorker storage Lnet/minecraft/world/level/chunk/storage/RegionFileStorage;
+accessible field net/minecraft/world/level/chunk/storage/RegionFileStorage regionCache Lit/unimi/dsi/fastutil/longs/Long2ObjectLinkedOpenHashMap;
+accessible field net/minecraft/world/level/chunk/storage/RegionFileStorage folder Ljava/nio/file/Path;
+accessible class net/minecraft/world/level/chunk/storage/IOWorker$ThrowingSupplier
+accessible method net/minecraft/world/level/chunk/storage/IOWorker submitThrowingTask (Lnet/minecraft/world/level/chunk/storage/IOWorker$ThrowingSupplier;)Ljava/util/concurrent/CompletableFuture;
