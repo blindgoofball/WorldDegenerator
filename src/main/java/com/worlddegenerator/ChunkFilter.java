@@ -1,5 +1,6 @@
 package com.worlddegenerator;
 
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
 
 /** A condition a chunk must meet to be selected. Chained filters are combined with AND. */
@@ -21,6 +22,9 @@ public sealed interface ChunkFilter {
 			return pos.x() >= minX && pos.x() <= maxX && pos.z() >= minZ && pos.z() <= maxZ;
 		}
 	}
+
+	/** Which dimension to operate on; defaults to the dimension of whoever runs the command. */
+	record In(ServerLevel level) implements ChunkFilter {}
 
 	/** Matches chunks whose InhabitedTime (ticks) is at most {@code maxTicks}. */
 	record Inhabited(long maxTicks) implements ChunkFilter {

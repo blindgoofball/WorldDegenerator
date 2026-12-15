@@ -1,6 +1,8 @@
 package com.worlddegenerator;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import net.minecraft.commands.arguments.DimensionArgument;
 import net.minecraft.commands.arguments.IntegerArgument;
 import net.minecraft.commands.arguments.LongArgument;
 import com.mojang.brigadier.context.CommandContext;
@@ -29,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *   area <minChunkX> <minChunkZ> <maxChunkX> <maxChunkZ>
  *   area_blocks <minX> <minZ> <maxX> <maxZ>      (block coordinates, supports ~)
  *   inhabited <maxTicks>                          (InhabitedTime <= maxTicks)
+ *   in <dimension>                                (e.g. minecraft:the_nether; default: where the command runs)
  *
  * At least one area/area_blocks filter is required to bound the search.
  * Running a filter chain is a dry run: it reports the matches and the space that would be freed.
@@ -70,6 +73,11 @@ public final class DegenerateCommand {
 				.executes(DegenerateCommand::run).redirect(root)))
 			.build());
 
+		root.addChild(Commands.literal("in")
+			.then(Commands.argument("dimension", DimensionArgument.dimension())
+				.executes(DegenerateCommand::run).redirect(root))
+			.build());
+
 		root.addChild(Commands.literal("inhabited")
 			.then(Commands.argument("maxTicks", LongArgument.longArg(0))
 				.executes(DegenerateCommand::run).redirect(root))
@@ -94,6 +102,13 @@ public final class DegenerateCommand {
 						ColumnPos b = ColumnPosArgument.getColumnPos(c, "max");
 						filters.add(ChunkFilter.Area.ofBlocks(a.x(), a.z(), b.x(), b.z()));
 					}
+					case "in" -> {
+						try {
+							filters.add(new ChunkFilter.In(DimensionArgument.getDimension(c, "dimension")));
+						} catch (CommandSyntaxException e) {
+							throw new IllegalArgumentException(e.getMessage(), e);
+						}
+					}
 					case "inhabited" -> filters.add(new ChunkFilter.Inhabited(c.getArgument("maxTicks", Long.class)));
 					default -> { }
 				}
@@ -116,7 +131,13 @@ public final class DegenerateCommand {
 
 	private static int run(CommandContext<CommandSourceStack> ctx) {
 		CommandSourceStack source = ctx.getSource();
-		List<ChunkFilter> filters = parseFilters(ctx);
+		List<ChunkFilter> filters;
+		try {
+			filters = parseFilters(ctx);
+		} catch (IllegalArgumentException e) {
+			source.sendFailure(Component.literal(e.getMessage()));
+			return 0;
+		}
 
 		if (filters.stream().noneMatch(f -> f instanceof ChunkFilter.Area)) {
 			source.sendFailure(Component.literal("Add an area or area_blocks filter to bound the search."));
@@ -132,7 +153,12 @@ public final class DegenerateCommand {
 			return 0;
 		}
 
-		ServerLevel level = source.getLevel();
+		List<ServerLevel> levels = filters.stream().filter(f -> f instanceof ChunkFilter.In).map(f -> ((ChunkFilter.In) f).level()).distinct().toList();
+		if (levels.size() > 1) {
+			source.sendFailure(Component.literal("Only one dimension can be given with \"in\"."));
+			return 0;
+		}
+		ServerLevel level = levels.isEmpty() ? source.getLevel() : levels.get(0);
 		source.sendSuccess(() -> Component.literal("Scanning " + sel.chunkCount() + " chunks in " + level.dimension().identifier() + "..."), false);
 
 		// Read chunk data off the server thread; report back on it when finished.
