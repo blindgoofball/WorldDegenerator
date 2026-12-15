@@ -1,10 +1,12 @@
 package com.worlddegenerator;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.arguments.DimensionArgument;
 import net.minecraft.commands.arguments.IntegerArgument;
 import net.minecraft.commands.arguments.LongArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
@@ -32,6 +34,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   area   <minX> <minZ> <maxX> <maxZ>      (block coordinates, supports ~)
  *   inhabited <maxTicks>                          (InhabitedTime <= maxTicks)
  *   in <dimension>                                (e.g. minecraft:the_nether; default: where the command runs)
+ *   older_than <age>                              (last saved at least this long ago, e.g. 30d, 24h, 3d5h)
+ *   exclude chunks|area <...>                     (never select chunks in this rectangle; repeatable)
  *
  * At least one chunks/area filter is required to bound the search.
  * Running a filter chain is a dry run: it reports the matches and the space that would be freed.
@@ -59,18 +63,17 @@ public final class DegenerateCommand {
 
 		// Each filter ends by redirecting back to root, so filters can be chained in any order.
 		// A command is runnable after any filter; run() rejects chains without an area.
-		root.addChild(Commands.literal("chunks")
-			.then(Commands.argument("minX", IntegerArgument.integer())
-			.then(Commands.argument("minZ", IntegerArgument.integer())
-			.then(Commands.argument("maxX", IntegerArgument.integer())
-			.then(Commands.argument("maxZ", IntegerArgument.integer())
-				.executes(DegenerateCommand::run).redirect(root)))))
+		root.addChild(chunksNode(root).build());
+		root.addChild(areaNode(root).build());
+
+		root.addChild(Commands.literal("exclude")
+			.then(chunksNode(root))
+			.then(areaNode(root))
 			.build());
 
-		root.addChild(Commands.literal("area")
-			.then(Commands.argument("min", ColumnPosArgument.columnPos())
-			.then(Commands.argument("max", ColumnPosArgument.columnPos())
-				.executes(DegenerateCommand::run).redirect(root)))
+		root.addChild(Commands.literal("older_than")
+			.then(Commands.argument("age", StringArgument.word())
+				.executes(DegenerateCommand::run).redirect(root))
 			.build());
 
 		root.addChild(Commands.literal("in")
@@ -84,6 +87,22 @@ public final class DegenerateCommand {
 			.build());
 	}
 
+	private static LiteralArgumentBuilder<CommandSourceStack> chunksNode(LiteralCommandNode<CommandSourceStack> root) {
+		return Commands.literal("chunks")
+			.then(Commands.argument("minX", IntegerArgument.integer())
+			.then(Commands.argument("minZ", IntegerArgument.integer())
+			.then(Commands.argument("maxX", IntegerArgument.integer())
+			.then(Commands.argument("maxZ", IntegerArgument.integer())
+				.executes(DegenerateCommand::run).redirect(root)))));
+	}
+
+	private static LiteralArgumentBuilder<CommandSourceStack> areaNode(LiteralCommandNode<CommandSourceStack> root) {
+		return Commands.literal("area")
+			.then(Commands.argument("min", ColumnPosArgument.columnPos())
+			.then(Commands.argument("max", ColumnPosArgument.columnPos())
+				.executes(DegenerateCommand::run).redirect(root)));
+	}
+
 	/** Walks the redirect chain, collecting one filter per chained literal. */
 	private static List<ChunkFilter> parseFilters(CommandContext<CommandSourceStack> ctx) {
 		List<ChunkFilter> filters = new ArrayList<>();
@@ -91,16 +110,25 @@ public final class DegenerateCommand {
 		var parsed0 = dispatcher.parse(ctx.getInput(), ctx.getSource());
 		CommandContext<CommandSourceStack> full = parsed0.getContext().build(ctx.getInput());
 		for (CommandContext<CommandSourceStack> c = full; c != null; c = c.getChild()) {
+			boolean excluding = false; // "exclude" is followed by a chunks/area node in the same context
 			for (var parsed : c.getNodes()) {
 				CommandNode<CommandSourceStack> node = parsed.getNode();
 				switch (node.getName()) {
-					case "chunks" -> filters.add(new ChunkFilter.Area(
-						c.getArgument("minX", Integer.class), c.getArgument("minZ", Integer.class),
-						c.getArgument("maxX", Integer.class), c.getArgument("maxZ", Integer.class)));
+					case "exclude" -> excluding = true;
+					case "older_than" -> filters.add(new ChunkFilter.OlderThan(Durations.parseSeconds(StringArgument.getString(c, "age"))));
+					case "chunks" -> {
+						var area = new ChunkFilter.Area(
+							c.getArgument("minX", Integer.class), c.getArgument("minZ", Integer.class),
+							c.getArgument("maxX", Integer.class), c.getArgument("maxZ", Integer.class));
+						filters.add(excluding ? new ChunkFilter.Exclude(area) : area);
+						excluding = false;
+					}
 					case "area" -> {
 						ColumnPos a = ColumnPosArgument.getColumnPos(c, "min");
 						ColumnPos b = ColumnPosArgument.getColumnPos(c, "max");
-						filters.add(ChunkFilter.Area.ofBlocks(a.x(), a.z(), b.x(), b.z()));
+						var area = ChunkFilter.Area.ofBlocks(a.x(), a.z(), b.x(), b.z());
+						filters.add(excluding ? new ChunkFilter.Exclude(area) : area);
+						excluding = false;
 					}
 					case "in" -> {
 						try {

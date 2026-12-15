@@ -30,6 +30,7 @@ final class RegionReader implements AutoCloseable {
 
 	private final FileChannel channel;
 	private final int[] offsets = new int[1024];
+	private final int[] timestamps = new int[1024];
 	private final long fileSize;
 
 	private RegionReader(FileChannel channel, long fileSize) {
@@ -54,6 +55,7 @@ final class RegionReader implements AutoCloseable {
 				// Same validity rules the game applies when it opens a region file.
 				boolean valid = entry != 0 && sector >= 2 && count != 0 && sector * (long) SECTOR <= r.fileSize;
 				r.offsets[i] = valid ? entry : 0;
+				r.timestamps[i] = header.getInt(SECTOR + i * 4);
 			}
 			return r;
 		} catch (IOException | RuntimeException e) {
@@ -64,6 +66,12 @@ final class RegionReader implements AutoCloseable {
 
 	boolean has(int index) {
 		return offsets[index] != 0;
+	}
+
+	/** Last-saved time in epoch seconds from the region header, or {@link #UNKNOWN} if it was never recorded (0). */
+	long lastSaved(int index) {
+		int t = timestamps[index];
+		return t == 0 ? UNKNOWN : t & 0xFFFFFFFFL;
 	}
 
 	/** Sectors this chunk occupies, in bytes. */

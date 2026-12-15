@@ -56,6 +56,9 @@ final class ChunkOps {
 		// Make sure chunks the game has already queued for saving are on disk before we read the files.
 		map.synchronize(true).join();
 
+		// Chunks last saved at or before this epoch second count as old enough.
+		long cutoff = sel.olderThanSeconds() == null ? Long.MAX_VALUE : System.currentTimeMillis() / 1000L - sel.olderThanSeconds();
+
 		List<int[]> regions = new ArrayList<>();
 		for (int rx = sel.minX() >> 5; rx <= sel.maxX() >> 5; rx++) {
 			for (int rz = sel.minZ() >> 5; rz <= sel.maxZ() >> 5; rz++) {
@@ -72,7 +75,7 @@ final class ChunkOps {
 		try {
 			List<Future<RegionScan>> futures = new ArrayList<>();
 			for (int[] r : regions) {
-				futures.add(pool.submit(() -> scanRegion(dim, sel, r[0], r[1])));
+				futures.add(pool.submit(() -> scanRegion(dim, sel, cutoff, r[0], r[1])));
 			}
 			LongArrayList positions = new LongArrayList();
 			LongArrayList bytes = new LongArrayList();
@@ -94,7 +97,7 @@ final class ChunkOps {
 		}
 	}
 
-	private static RegionScan scanRegion(Path dim, Selection sel, int rx, int rz) throws IOException {
+	private static RegionScan scanRegion(Path dim, Selection sel, long cutoff, int rx, int rz) throws IOException {
 		int x0 = Math.max(sel.minX(), rx << 5), x1 = Math.min(sel.maxX(), (rx << 5) + 31);
 		int z0 = Math.max(sel.minZ(), rz << 5), z1 = Math.min(sel.maxZ(), (rz << 5) + 31);
 		long inArea = (long) (x1 - x0 + 1) * (z1 - z0 + 1);
@@ -111,6 +114,21 @@ final class ChunkOps {
 						int index = (x & 31) + (z & 31) * 32;
 						if (!region.has(index)) continue;
 						existing++;
+						if (sel.isExcluded(x, z)) {
+							kept++;
+							continue;
+						}
+						if (sel.olderThanSeconds() != null) {
+							long saved = region.lastSaved(index);
+							if (saved == RegionReader.UNKNOWN) {
+								unreadable++;
+								continue; // no timestamp recorded: keep
+							}
+							if (saved > cutoff) {
+								kept++;
+								continue;
+							}
+						}
 						if (sel.maxInhabited() != null) {
 							long inhabited = region.inhabitedTime(index);
 							if (inhabited == RegionReader.UNKNOWN) {

@@ -26,6 +26,12 @@ public sealed interface ChunkFilter {
 	/** Which dimension to operate on; defaults to the dimension of whoever runs the command. */
 	record In(ServerLevel level) implements ChunkFilter {}
 
+	/** Matches chunks last saved at least {@code seconds} ago. */
+	record OlderThan(long seconds) implements ChunkFilter {}
+
+	/** Chunks inside this rectangle are never selected, even if every other filter matches. */
+	record Exclude(Area area) implements ChunkFilter {}
+
 	/** Matches chunks whose InhabitedTime (ticks) is at most {@code maxTicks}. */
 	record Inhabited(long maxTicks) implements ChunkFilter {
 		public boolean test(long inhabitedTicks) {
