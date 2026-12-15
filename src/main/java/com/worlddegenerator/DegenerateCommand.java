@@ -36,7 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class DegenerateCommand {
 	/** Safety cap on how many chunk positions a single command may scan. */
-	private static final long MAX_SCANNED_CHUNKS = 4_000_000L;
+	private static final long MAX_SCANNED_CHUNKS = 67_108_864L;
 	private static final long CONFIRM_WINDOW_MS = 60_000L;
 
 	private record Pending(ServerLevel level, Selection selection, long createdMs) {}
@@ -143,18 +143,19 @@ public final class DegenerateCommand {
 					source.sendFailure(Component.literal("Scan failed: " + error.getMessage()));
 					return;
 				}
-				int loaded = ChunkOps.countLoaded(level, result.matches());
-				int deletable = result.matches().size() - loaded;
-				long freed = ChunkOps.bytesOfUnloaded(level, result.matches());
+				int loaded = ChunkOps.countLoaded(level, result);
+				int deletable = result.count() - loaded;
+				long freed = ChunkOps.bytesOfUnloaded(level, result);
 				if (deletable == 0) {
-					source.sendSuccess(() -> Component.literal("Nothing to delete. " + result.matches().size() + " matched ("
+					source.sendSuccess(() -> Component.literal("Nothing to delete. " + result.count() + " matched ("
 						+ loaded + " currently loaded), " + result.kept() + " kept, " + result.notGenerated() + " never generated."), false);
 					return;
 				}
 				PENDING.put(source.getTextName(), new Pending(level, sel, System.currentTimeMillis()));
 				source.sendSuccess(() -> Component.literal(deletable + " chunks would be deleted, freeing at least " + size(freed)
 					+ " on disk (chunks + entities + POI). " + loaded + " matching chunks are currently loaded and would be skipped; "
-					+ result.kept() + " kept, " + result.notGenerated() + " never generated.\n"
+					+ result.kept() + " kept, " + result.notGenerated() + " never generated"
+					+ (result.unreadable() > 0 ? ", " + result.unreadable() + " unreadable (kept)" : "") + ". Scan took " + result.elapsedMs() + " ms.\n"
 					+ "Back up the world first. Run /degenerate confirm within " + CONFIRM_WINDOW_MS / 1000 + "s to delete."), false);
 			}));
 		return 1;
@@ -180,7 +181,7 @@ public final class DegenerateCommand {
 					return;
 				}
 				CompletableFuture<Void> done = new CompletableFuture<>();
-				ChunkOps.DeleteResult r = ChunkOps.delete(level, result.matches(), done);
+				ChunkOps.DeleteResult r = ChunkOps.delete(level, result, done);
 				done.whenComplete((v, t) -> source.getServer().execute(() -> {
 					if (t != null) {
 						WorldDegenerator.LOGGER.error("degenerate delete failed", t);

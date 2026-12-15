@@ -4,6 +4,13 @@ plugins {
 
 loom {
 	accessWidenerPath = file("src/main/resources/worlddegenerator.accesswidener")
+
+	// Pass -PserverRunDir=<path> to run the dev server against a different folder (e.g. a copy of a world).
+	runs {
+		server {
+			runDir(findProperty("serverRunDir") ?: "run")
+		}
+	}
 }
 
 base {
